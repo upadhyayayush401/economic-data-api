@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Economic Data Explorer</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f6f4;
+      --surface: #ffffff;
+      --text: #191919;
+      --text-2: #666666;
+      --border: #e3e3e0;
+      --grid: #ececea;
+      --error-bg: #fdecec;
+      --error-text: #8a1f1f;
+      --series-1: #257de0;
+      --series-2: #f47230;
+      --series-3: #00b894;
+      --series-4: #f2a600;
+      --series-5: #ee7fac;
+      --series-6: #008a17;
+      --series-7: #6a4ce2;
+      --series-8: #ec4647;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #101010;
+        --surface: #191919;
+        --text: #efefef;
+        --text-2: #9c9c9c;
+        --border: #2e2e2e;
+        --grid: #2c2c2c;
+        --error-bg: #3a1c1c;
+        --error-text: #f1b4b4;
+        --series-1: #338ced;
+        --series-2: #e76624;
+        --series-3: #00a888;
+        --series-4: #d28e05;
+        --series-5: #e24d8b;
+        --series-6: #0aac23;
+        --series-7: #9887ef;
+        --series-8: #eb6263;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    main { max-width: 1000px; margin: 0 auto; padding: 32px 16px 48px; }
+    h1 { font-size: 1.6rem; margin: 0 0 4px; }
+    .sub { color: var(--text-2); margin: 0 0 24px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--text-2); }
+    select, input[type="number"] {
+      font: inherit; color: var(--text); background: var(--surface);
+      border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    }
+    input[type="number"] { width: 110px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 8px;
+      font: inherit; font-size: 0.9rem; color: var(--text);
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 999px; padding: 6px 12px; cursor: pointer;
+    }
+    .chip[aria-pressed="true"] { border-color: var(--text); font-weight: 600; }
+    .swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
+    .chip[aria-pressed="true"] .swatch { background: var(--swatch); }
+    .hint { color: var(--text-2); font-size: 0.85rem; margin: 8px 0 0; min-height: 1.3em; }
+    .chart-box { position: relative; height: 380px; }
+    .message { padding: 24px; text-align: center; color: var(--text-2); }
+    #error { display: none; background: var(--error-bg); color: var(--error-text);
+             border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+    th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--text-2); font-weight: 600; }
+    details summary { cursor: pointer; font-weight: 600; }
+    h2 { font-size: 1.05rem; margin: 0 0 12px; }
+    footer { color: var(--text-2); font-size: 0.85rem; margin-top: 24px; }
+    a { color: inherit; }
+    @media (max-width: 600px) { .chart-box { height: 300px; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Economic Data Explorer</h1>
+  <p class="sub">Inflation, GDP growth and unemployment by country, from the World Bank, served by a FastAPI + MySQL API.</p>
+
+  <div id="error" role="alert"></div>
+
+  <section class="card" aria-label="Filters">
+    <div class="controls">
+      <label>Indicator
+        <select id="indicator"></select>
+      </label>
+      <label>From year
+        <input id="start-year" type="number" min="1900" max="2100" placeholder="earliest">
+      </label>
+      <label>To year
+        <input id="end-year" type="number" min="1900" max="2100" placeholder="latest">
+      </label>
+    </div>
+    <div class="chips" id="chips" role="group" aria-label="Countries"></div>
+    <p class="hint" id="hint" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-label="Chart">
+    <h2 id="chart-title">Loading…</h2>
+    <div class="chart-box">
+      <canvas id="chart" role="img" aria-label="Line chart of the selected indicator by year and country"></canvas>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Summary statistics">
+    <h2>Summary</h2>
+    <div class="table-scroll" id="summary"></div>
+  </section>
+
+  <section class="card" aria-label="Data table">
+    <details>
+      <summary>Show data table</summary>
+      <div class="table-scroll" id="data-table" style="margin-top: 12px;"></div>
+    </details>
+  </section>
+
+  <footer>
+    Data: <a href="https://data.worldbank.org" target="_blank" rel="noopener">World Bank Open Data</a> (CC BY 4.0).
+    API documentation: <a href="/docs">/docs</a>.
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  const API = "/api";
+  const MAX_SELECTED = 5;
+  // Each country keeps the same colour no matter which others are selected.
+  const COLOR_ORDER = ["IND", "USA", "CHN", "GBR", "JPN", "BRA", "DEU", "ZAF"];
+
+  const state = {
+    countries: [],
+    indicators: [],
+    selected: new Set(["IND", "USA"]),
+    chart: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === "class") node.className = value;
+      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    }
+    node.append(...children);
+    return node;
+  }
+
+  async function fetchJSON(url) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      let detail = response.statusText;
+      try { detail = (await response.json()).detail || detail; } catch (_) { /* not JSON */ }
+      throw new Error(detail);
+    }
+    return response.json();
+  }
+
+  function showError(message) {
+    const box = $("error");
+    box.textContent = message;
+    box.style.display = message ? "block" : "none";
+  }
+
+  function slotFor(code) {
+    const index = COLOR_ORDER.indexOf(code);
+    if (index >= 0) return index + 1;
+    const others = state.countries.map((c) => c.code).filter((c) => !COLOR_ORDER.includes(c)).sort();
+    return ((COLOR_ORDER.length + others.indexOf(code)) % 8) + 1;
+  }
+
+  function colorFor(code) {
+    return getComputedStyle(document.documentElement).getPropertyValue(`--series-${slotFor(code)}`).trim();
+  }
+
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  const fmt = (value) => (value === null || value === undefined ? "–" : `${value.toFixed(1)}%`);
+  const nameOf = (code) => (state.countries.find((c) => c.code === code) || { name: code }).name;
+
+  // ---------- controls ----------
+
+  function renderChips() {
+    const chips = $("chips");
+    chips.replaceChildren();
+    for (const country of state.countries) {
+      const pressed = state.selected.has(country.code);
+      const chip = el(
+        "button",
+        { class: "chip", type: "button", "aria-pressed": String(pressed), onclick: () => toggleCountry(country.code) },
+        el("span", { class: "swatch" }),
+        country.name
+      );
+      chip.style.setProperty("--swatch", colorFor(country.code));
+      chips.append(chip);
+    }
+  }
+
+  function toggleCountry(code) {
+    if (state.selected.has(code)) {
+      state.selected.delete(code);
+      $("hint").textContent = "";
+    } else if (state.selected.size >= MAX_SELECTED) {
+      $("hint").textContent = `Pick up to ${MAX_SELECTED} countries so the lines stay readable. Remove one first.`;
+      return;
+    } else {
+      state.selected.add(code);
+      $("hint").textContent = "";
+    }
+    renderChips();
+    refresh();
+  }
+
+  function yearParams() {
+    const params = {};
+    const start = $("start-year").value;
+    const end = $("end-year").value;
+    if (start) params.start_year = start;
+    if (end) params.end_year = end;
+    return params;
+  }
+
+  // ---------- rendering ----------
+
+  function drawChart(compare, indicator) {
+    if (typeof Chart === "undefined") {
+      showError("The chart library could not be loaded (check your internet connection). The tables below still work.");
+      return;
+    }
+    const codes = Object.keys(compare.series);
+    const years = [...new Set(codes.flatMap((c) => compare.series[c].map((p) => p.year)))].sort((a, b) => a - b);
+
+    const datasets = codes.map((code) => {
+      const byYear = new Map(compare.series[code].map((p) => [p.year, p.value]));
+      const color = colorFor(code);
+      return {
+        label: nameOf(code),
+        data: years.map((year) => (byYear.has(year) ? byYear.get(year) : null)),
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 2,
+        pointRadius: 0,
+        pointHoverRadius: 5,
+        tension: 0.2,
+      };
+    });
+
+    const textColor = cssVar("--text-2");
+    const gridColor = cssVar("--grid");
+    if (state.chart) state.chart.destroy();
+    state.chart = new Chart($("chart"), {
+      type: "line",
+      data: { labels: years, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { position: "top", labels: { usePointStyle: true, color: cssVar("--text") } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y === null ? "no data" : ctx.parsed.y.toFixed(2) + "%"}`,
+            },
+          },
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: textColor, maxTicksLimit: 10 } },
+          y: {
+            grid: { color: gridColor },
+            ticks: { color: textColor, callback: (v) => `${v}%` },
+            title: { display: true, text: indicator.unit, color: textColor },
+          },
+        },
+      },
+    });
+  }
+
+  function renderSummary(codes, summaries) {
+    const header = ["Country", "Average", "Highest", "Lowest", "Latest", "Std. dev."];
+    const rows = codes.map((code, i) => {
+      const s = summaries[i];
+      if (!s) {
+        return el("tr", {}, el("td", {}, nameOf(code)), el("td", { colspan: "5" }, "No data in this range"));
+      }
+      return el(
+        "tr", {},
+        el("td", {}, nameOf(code)),
+        el("td", {}, fmt(s.mean)),
+        el("td", {}, `${fmt(s.highest.value)} (${s.highest.year})`),
+        el("td", {}, `${fmt(s.lowest.value)} (${s.lowest.year})`),
+        el("td", {}, `${fmt(s.latest.value)} (${s.latest.year})`),
+        el("td", {}, s.std_dev === null ? "–" : s.std_dev.toFixed(1))
+      );
+    });
+    $("summary").replaceChildren(
+      el("table", {}, el("thead", {}, el("tr", {}, ...header.map((h) => el("th", {}, h)))), el("tbody", {}, ...rows))
+    );
+  }
+
+  function renderDataTable(compare) {
+    const codes = Object.keys(compare.series);
+    const years = [...new Set(codes.flatMap((c) => compare.series[c].map((p) => p.year)))].sort((a, b) => b - a);
+    const lookup = Object.fromEntries(codes.map((c) => [c, new Map(compare.series[c].map((p) => [p.year, p.value]))]));
+    const rows = years.map((year) =>
+      el("tr", {}, el("td", {}, String(year)), ...codes.map((c) => el("td", {}, fmt(lookup[c].get(year)))))
+    );
+    $("data-table").replaceChildren(
+      el("table", {},
+        el("thead", {}, el("tr", {}, el("th", {}, "Year"), ...codes.map((c) => el("th", {}, nameOf(c))))),
+        el("tbody", {}, ...rows))
+    );
+  }
+
+  function clearOutputs(message) {
+    if (state.chart) { state.chart.destroy(); state.chart = null; }
+    $("summary").replaceChildren(el("div", { class: "message" }, message));
+    $("data-table").replaceChildren();
+    $("chart-title").textContent = message;
+  }
+
+  async function refresh() {
+    showError("");
+    const codes = [...state.selected];
+    if (codes.length === 0) {
+      clearOutputs("Select at least one country.");
+      return;
+    }
+    const indicatorCode = $("indicator").value;
+    const years = yearParams();
+    try {
+      const compareQuery = new URLSearchParams({ countries: codes.join(","), indicator: indicatorCode, ...years });
+      const [compare, ...summaries] = await Promise.all([
+        fetchJSON(`${API}/compare?${compareQuery}`),
+        ...codes.map((code) =>
+          fetchJSON(`${API}/summary?${new URLSearchParams({ country: code, indicator: indicatorCode, ...years })}`).catch(() => null)
+        ),
+      ]);
+      $("chart-title").textContent = compare.indicator.name;
+      const hasData = Object.values(compare.series).some((points) => points.length > 0);
+      if (!hasData) {
+        clearOutputs("No data for this selection.");
+        return;
+      }
+      drawChart(compare, compare.indicator);
+      renderSummary(codes, summaries);
+      renderDataTable(compare);
+    } catch (error) {
+      showError(`Could not load data: ${error.message}`);
+    }
+  }
+
+  // ---------- start-up ----------
+
+  async function init() {
+    try {
+      [state.countries, state.indicators] = await Promise.all([
+        fetchJSON(`${API}/countries`),
+        fetchJSON(`${API}/indicators`),
+      ]);
+    } catch (error) {
+      showError(`Could not reach the API: ${error.message}`);
+      return;
+    }
+    if (state.countries.length === 0 || state.indicators.length === 0) {
+      clearOutputs("No data loaded yet.");
+      showError("The database is empty. Run: python scripts/load_data.py");
+      return;
+    }
+    // Keep only selected countries that exist in the database.
+    state.selected = new Set([...state.selected].filter((c) => state.countries.some((x) => x.code === c)));
+    if (state.selected.size === 0) state.selected.add(state.countries[0].code);
+
+    const select = $("indicator");
+    for (const indicator of state.indicators) select.append(el("option", { value: indicator.code }, indicator.name));
+    const preferred = state.indicators.find((i) => i.code === "FP.CPI.TOTL.ZG");
+    if (preferred) select.value = preferred.code;
+
+    select.addEventListener("change", refresh);
+    $("start-year").addEventListener("change", refresh);
+    $("end-year").addEventListener("change", refresh);
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderChips(); refresh(); });
+
+    renderChips();
+    refresh();
+  }
+
+  init();
+</script>
+</body>
+</html>
